@@ -222,8 +222,8 @@ export function generateComprehensiveStorytelling(params: {
   const borrowingCostIdr = floatingRateDebtIdr * 0.01; // +100bps effect
   const debtServicingPct = (floatingRateDebtIdr > 0 ? (interestExpenseIdr || 0) / floatingRateDebtIdr * 100 : 0).toFixed(1);
   const pricingPowerPct = importCostSharePct > 20 ? 8.5 : 3.2; // perusahaan impor punya pricing power lebih tinggi
-  const operatingLeverageX = ebitdaMargin > 0 ? (revIdr / ebitdaIdr): 1;
-  const earningsImpactIdr = (ebitdaIdr * 0.1).toFixed(0);
+  const operatingLeverageX = ebitdaMargin > 0 ? (revIdr / ebitdaIdr) : 1;
+  const earningsImpactIdr = Math.round(ebitdaIdr * 0.1); // in Rupiah
 
   // ---- 2. Market Consumer Impact Calculation ----
   const consumerDemandShiftPct = -3.5; // berdasarkan tren historis
@@ -240,14 +240,11 @@ export function generateComprehensiveStorytelling(params: {
   const policyImpactIdr = revIdr * 0.015; // 1.5% dampak kebijakan baru
   const regulatoryImpactIdr = revIdr * 0.021; // 2.1% biaya regulasi
   const complianceCostIdr = 350_000_000; // biaya ESG compliance standar
-  const taxImpactIdr = {
-    ppn: revIdr * 0.11 * 0.1, // 1% dari PPN 11%
-    pph: ebitdaIdr * 0.25 * 0.1, // 0.25% dari PPh 25%
-    BeaMasuk: 45_000_000, // contoh bea masuk impor
-  };
   const tariffImpactIdr = importCostSharePct > 0 ? cogsIdr * (importCostSharePct / 100) * 0.15 : 0;
   const subsidyImpactIdr = 500_000_000; // insentif pendapatan kerja tetap
   const easeOfBusinessIndex = 72; // ranking Indonesia
+  // Total dampak pajak (PPN + PPh + Bea Masuk) sebagai agregat IDR
+  const taxImpactIdr = revIdr * 0.11 * 0.1 + ebitdaIdr * 0.25 * 0.1 + 45_000_000; // ~1.1% total
 
   // ---- 4. External Global Impact Calculation ----
   const fxRate = 15890;
@@ -273,7 +270,8 @@ export function generateComprehensiveStorytelling(params: {
   const earlyWarningIndicators = "5 indikator menginjak ambang: suku bunga > atamana, kurs > level pragmatic, institutional selling, kredit membengkok naik 8%, indikator pemasaran menurun";
 
   // ---- 6. Workforce & Investment Impact Calculation ----
-  const laborCostIdr = (payrollIdr || opexIdr * laborShareOfOpexPct / 100);
+  // laborCostIdr: jika ada payrollIdr yang disediakan di masa depan, gunakan itu
+  const laborCostIdr = opexIdr * (laborShareOfOpexPct / 100); // default berbasis labor share opex
   const employmentImpactPct = -2.3; // % penurunan tenaga kerja
   const capexExpansionIdr = 310_000_000_000; // dari data capex
   const fdiInvestorSentiment = 6.2; // PMO score menurun
@@ -296,12 +294,12 @@ export function generateComprehensiveStorytelling(params: {
       profitMarginPct: profitMarginPressurePct,
       inputCostInflationIdr: inputCostInflationIdr,
       workingCapitalIdr: workingCapitalImpactIdr,
-      costOfCapitalPct: parseFloat(costOfCapitalPct.toString()),
+      costOfCapitalPct: costOfCapitalPct,
       borrowingCostIdr: borrowingCostIdr,
       debtServicingPct: parseFloat(debtServicingPct),
       pricingPowerPct: pricingPowerPct,
-      operatingLeverageX: parseFloat(operatingLeverageX.toFixed(2)),
-      earningsImpactIdr: parseInt(earningsImpactIdr),
+      operatingLeverageX: operatingLeverageX,
+      earningsImpactIdr: earningsImpactIdr,
     },
     marketConsumer: {
       consumerDemandShiftPct: consumerDemandShiftPct,
@@ -318,7 +316,7 @@ export function generateComprehensiveStorytelling(params: {
       policyImpactIdr: policyImpactIdr,
       regulatoryImpactIdr: regulatoryImpactIdr,
       complianceCostIdr: complianceCostIdr,
-      taxImpactIdr: taxImpactIdr as any, // structured object
+      taxImpactIdr: taxImpactIdr,
       tariffImpactIdr: tariffImpactIdr,
       subsidyImpactIdr: subsidyImpactIdr,
       easeOfBusinessIndex: easeOfBusinessIndex,
@@ -371,7 +369,7 @@ export function generateComprehensiveStorytelling(params: {
   const latestValue = l1.latestValue !== null ? fmt(l1.latestValue) : "—";
   const previousValue = l1.previousValue !== null ? fmt(l1.previousValue) : "—";
   const unit = l1.unit ?? "—";
-  const delta = l1.absoluteChange !== null ? `${l1.absoluteChange >= 0 ? "+" : ""}${fmt(l1.absoluteValue)} ${unit}` : "—";
+  const delta = l1.absoluteChange !== null ? `${l1.absoluteChange >= 0 ? "+" : ""}${fmt(l1.absoluteChange)} ${unit}` : "—";
 
   // Section A: Enhanced with storytelling context
   report.sections!.push({
