@@ -167,6 +167,17 @@ import {
   transitionModelGovernanceStage,
   validateRegisteredModelVersion,
 } from "./src/services/phase5ForecastingService.ts";
+import {
+  getGlobalGeoeconomicOverview,
+  simulateSupplyChainDigitalTwin,
+  synthesizeGeoeconomicResearchWithAi,
+} from "./src/services/globalIntelligenceService.ts";
+import {
+  evaluateCustomCrisisProbability,
+  getMacroEarlyWarningOverview,
+  saveForecastVersionSnapshot,
+  synthesizeMacroEwsWithAi,
+} from "./src/services/macroEarlyWarningService.ts";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -3399,6 +3410,225 @@ app.get("/api/economic-forecast/vintages", requireAuth, async (req: AuthRequest,
     res.status(500).json({ error: "Gagal memuat histori vintage Phase 5." });
   }
 });
+
+// =========================================================================
+// MODULE 01: GLOBAL INTELLIGENCE & GEOECONOMIC RISK
+// =========================================================================
+
+app.get("/api/v1/global-intelligence/overview", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const companyId =
+      typeof req.query.companyId === "string" && req.query.companyId.trim()
+        ? req.query.companyId.trim()
+        : req.dbUser?.activeCompanyId ?? null;
+    const payload = await getGlobalGeoeconomicOverview(companyId);
+    res.json(payload);
+  } catch (err) {
+    console.error("Global intelligence overview error:", err);
+    res.status(500).json({ error: "Gagal memuat analitik Modul 01 Global Intelligence." });
+  }
+});
+
+app.post(
+  "/api/v1/global-intelligence/digital-twin/simulate",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        companyId: z.string().optional(),
+        supplierHaltCountry: z.enum(["NONE", "CHN", "TWN", "SAU", "AUS", "IND"]).default("CHN"),
+        supplierHaltSeverityPct: z.number().min(0).max(100).default(35),
+        disruptedChokepoint: z
+          .enum(["NONE", "MALACCA", "RED_SEA", "SOUTH_CHINA_SEA", "HORMUZ", "PANAMA"])
+          .default("RED_SEA"),
+        chokepointDisruptionDays: z.number().min(0).max(90).default(21),
+        commodityPriceSpikePct: z.number().min(-20).max(80).default(18),
+        importTariffShiftPp: z.number().min(0).max(35).default(10),
+        commodityProductionDropPct: z.number().min(0).max(50).default(12),
+        naturalDisasterSeverity: z.number().min(0).max(100).default(45),
+      });
+      const parsed = schema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Parameter simulasi Supply Chain Digital Twin tidak valid." });
+      }
+      const { companyId, ...simInputs } = parsed.data;
+      const targetCompanyId = companyId ?? req.dbUser?.activeCompanyId ?? null;
+      const result = await simulateSupplyChainDigitalTwin(simInputs, targetCompanyId);
+      await writeAudit(req, "SIMULATE_GLOBAL_DIGITAL_TWIN", "global_geoeconomic", undefined, {
+        ...simInputs,
+        compositeDisruptionIndex: result.simulation.compositeDisruptionIndex,
+        glMutationPolicy: result.simulation.glMutationPolicy,
+      });
+      return res.json(result);
+    } catch (err) {
+      console.error("Digital twin simulate error:", err);
+      return res.status(500).json({ error: "Gagal menjalankan simulasi Supply Chain Digital Twin." });
+    }
+  }
+);
+
+app.post(
+  "/api/v1/global-intelligence/research/synthesize",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        focusTopic: z.string().min(4).max(400),
+        companyId: z.string().optional(),
+        language: z.enum(["id", "en"]).optional(),
+      });
+      const parsed = schema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Topik riset geoekonomi minimal 4 karakter." });
+      }
+      const out = await synthesizeGeoeconomicResearchWithAi({
+        focusTopic: parsed.data.focusTopic.trim(),
+        companyId: parsed.data.companyId ?? req.dbUser?.activeCompanyId ?? null,
+        language: parsed.data.language ?? "id",
+      });
+      await writeAudit(req, "SYNTHESIZE_GEOECONOMIC_RESEARCH", "global_geoeconomic", undefined, {
+        focusTopic: parsed.data.focusTopic,
+      });
+      return res.json(out);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Sintesis riset AI gagal.";
+      const status = msg.includes("GEMINI_API_KEY") ? 503 : 500;
+      return res.status(status).json({ error: msg });
+    }
+  }
+);
+
+// ============================================================================
+// MODULE 02: MACRO INTELLIGENCE & EARLY WARNING SYSTEM (EWS)
+// ============================================================================
+
+app.get("/api/v1/macro-ews/overview", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const companyId =
+      typeof req.query.companyId === "string" && req.query.companyId.trim()
+        ? req.query.companyId.trim()
+        : req.dbUser?.activeCompanyId ?? null;
+    const rawFamily = typeof req.query.modelFamily === "string" ? req.query.modelFamily.trim() : "Ensemble";
+    const allowedFamilies: ForecastFamily[] = [
+      "Ensemble",
+      "ARIMA",
+      "SARIMA",
+      "VAR",
+      "StateSpace",
+      "ML_Ridge",
+    ];
+    const modelFamily: ForecastFamily = allowedFamilies.includes(rawFamily as ForecastFamily)
+      ? (rawFamily as ForecastFamily)
+      : "Ensemble";
+
+    const data = await getMacroEarlyWarningOverview({ companyId, modelFamily });
+    res.json(data);
+  } catch (err) {
+    console.error("Macro EWS overview error:", err);
+    res.status(500).json({ error: "Gagal memuat data Module 02 Macro Intelligence & EWS." });
+  }
+});
+
+app.post(
+  "/api/v1/macro-ews/crisis-probability/evaluate",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        yieldCurveSlopeBps: z.number().min(-250).max(300),
+        creditSpreadBps: z.number().min(50).max(800),
+        fxVolatilityPct: z.number().min(1).max(35),
+        fxReserveMonthsImport: z.number().min(1).max(15),
+        manufacturingPmi: z.number().min(30).max(65),
+        capitalFlowUsdBn: z.number().min(-25).max(25),
+        cpiYoyPct: z.number().min(-2).max(20),
+        debtToGdpPct: z.number().min(10).max(160),
+        nplRatioPct: z.number().min(0.5).max(15),
+      });
+      const parsed = schema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: "Parameter simulasi probabilitas krisis tidak valid.",
+          issues: parsed.error.issues,
+        });
+      }
+      const result = await evaluateCustomCrisisProbability(parsed.data);
+      await writeAudit(req, "EVALUATE_MACRO_CRISIS_PROBABILITY", "macro_ews", undefined, {
+        crisisProbability12mPct: result.assessment.crisisProbability12mPct,
+        riskCategory: result.assessment.riskCategory,
+        glMutationPolicy: result.glMutationPolicy,
+      });
+      return res.json(result);
+    } catch (err) {
+      console.error("Crisis probability evaluation error:", err);
+      return res.status(500).json({ error: "Gagal mengevaluasi probabilitas krisis." });
+    }
+  }
+);
+
+app.post(
+  "/api/v1/macro-ews/forecasts/snapshot",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        companyId: z.string().optional(),
+        modelFamily: z
+          .enum(["Ensemble", "ARIMA", "SARIMA", "VAR", "StateSpace", "ML_Ridge"])
+          .optional(),
+        note: z.string().max(300).optional(),
+      });
+      const parsed = schema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Payload arsip versi proyeksi tidak valid." });
+      }
+      const result = await saveForecastVersionSnapshot({
+        companyId: parsed.data.companyId ?? req.dbUser?.activeCompanyId ?? null,
+        modelFamily: parsed.data.modelFamily ?? "Ensemble",
+        note: parsed.data.note,
+      });
+      await writeAudit(req, "SAVE_MACRO_FORECAST_SNAPSHOT", "macro_ews", result.savedSnapshot.versionId, {
+        modelFamily: result.savedSnapshot.modelFamily,
+        dataCutoff: result.savedSnapshot.dataCutoff,
+      });
+      return res.json(result);
+    } catch (err) {
+      console.error("Save forecast snapshot error:", err);
+      return res.status(500).json({ error: "Gagal menyimpan versi riwayat proyeksi." });
+    }
+  }
+);
+
+app.post(
+  "/api/v1/macro-ews/research/synthesize",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        focusTopic: z.string().min(4).max(400),
+        companyId: z.string().optional(),
+        language: z.enum(["id", "en"]).optional(),
+      });
+      const parsed = schema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Topik riset makro minimal 4 karakter." });
+      }
+      const out = await synthesizeMacroEwsWithAi({
+        focusTopic: parsed.data.focusTopic.trim(),
+        companyId: parsed.data.companyId ?? req.dbUser?.activeCompanyId ?? null,
+        language: parsed.data.language ?? "id",
+      });
+      await writeAudit(req, "SYNTHESIZE_MACRO_EWS_RESEARCH", "macro_ews", undefined, {
+        focusTopic: parsed.data.focusTopic,
+      });
+      return res.json(out);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Sintesis riset makro AI gagal.";
+      const status = msg.includes("GEMINI_API_KEY") ? 503 : 500;
+      return res.status(status).json({ error: msg });
+    }
+  }
+);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "API endpoint not found." });

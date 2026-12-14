@@ -44,7 +44,9 @@ import { DevelopmentCenterView } from "./views/DevelopmentCenterView";
 import { EconomicAnalyticsView } from "./views/EconomicAnalyticsView";
 import { ExecutiveOverviewView } from "./views/ExecutiveOverviewView";
 import { ForecastingView } from "./views/ForecastingView";
+import { GlobalGeoeconomicView } from "./views/GlobalGeoeconomicView";
 import { LogicalFlowHubView } from "./views/LogicalFlowHubView";
+import { MacroEarlyWarningView } from "./views/MacroEarlyWarningView";
 import { MacroSectorViews } from "./views/MacroSectorViews";
 import { ReportsAdminView } from "./views/ReportsAdminView";
 import { RiskRadarView } from "./views/RiskRadarView";
@@ -349,6 +351,10 @@ export default function App() {
             onRefreshIndicators={() => loadIndicatorsAndAnalytics(countryFilter)}
           />
         );
+      case "global_geoeconomic":
+        return <GlobalGeoeconomicView />;
+      case "macro_early_warning":
+        return <MacroEarlyWarningView />;
       case "inflation":
       case "interest_rates":
       case "fx_intelligence":

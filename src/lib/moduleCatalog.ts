@@ -184,6 +184,20 @@ export const UNIFIED_HUBS: UnifiedHubDescriptor[] = [
     mergedCountNoteEn: "Consolidated 10 legacy views: 8 macro sectors + Industry Research + Country Comparison",
     subModules: [
       {
+        id: "global_geoeconomic",
+        labelId: "Modul 01: Geoekonomi & Rantai Pasok",
+        labelEn: "Module 01: Global Geoeconomic Risk",
+        taglineId: "GCI, jaringan perdagangan global, Supply Chain Digital Twin, risiko iklim ekonomi, dan dossier 12-bagian.",
+        taglineEn: "Geopolitical Contagion Index, global trade network, Supply Chain Digital Twin, climate risk, and 12-section dossier.",
+      },
+      {
+        id: "macro_early_warning",
+        labelId: "Modul 02: Makro & Early Warning (EWS)",
+        labelEn: "Module 02: Macro Intelligence & EWS",
+        taglineId: "Data Center 6 pilar, rezim multidimensional, 9 sinyal EWS, Crisis Probability Engine, atribusi kebijakan 4-tahap, divergensi narasi, & laporan 14-bagian.",
+        taglineEn: "6-pillar Macro Data Center, multidimensional regimes, 9 EWS signals, Crisis Probability Engine, 4-stage policy attribution, narrative divergence, & 14-section report.",
+      },
+      {
         id: "inflation",
         labelId: "Inflasi & Daya Beli",
         labelEn: "Inflation & Purchasing Power",
@@ -748,8 +762,10 @@ const NAV_TO_HUB_MAP: Record<NavSectionId, { hub: UnifiedHubId; subTab: NavSecti
   data_center: { hub: "data_hub", subTab: "data_center" },
   data_sources: { hub: "data_hub", subTab: "data_sources" },
 
-  // Macro Sector Hub (consolidated 8 sectors + Industry Research + Country Comparison)
-  macro_hub: { hub: "macro_hub", subTab: "inflation" },
+  // Macro Sector Hub (Module 01 Global Geoeconomic + Module 02 Macro EWS + 8 sectors + Industry + Country)
+  macro_hub: { hub: "macro_hub", subTab: "global_geoeconomic" },
+  global_geoeconomic: { hub: "macro_hub", subTab: "global_geoeconomic" },
+  macro_early_warning: { hub: "macro_hub", subTab: "macro_early_warning" },
   inflation: { hub: "macro_hub", subTab: "inflation" },
   interest_rates: { hub: "macro_hub", subTab: "interest_rates" },
   fx_intelligence: { hub: "macro_hub", subTab: "fx_intelligence" },

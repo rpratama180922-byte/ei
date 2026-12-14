@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import * as echarts from "echarts";
-import { ArrowRight, Compass, Cpu, Layers, ShieldAlert, Sparkles } from "lucide-react";
+import { ArrowRight, Compass, Cpu, Globe, Layers, ShieldAlert, Sparkles } from "lucide-react";
 import { ChartContainer, TERMINAL_CHART_BASE } from "../components/ChartContainer";
 import { KpiCard, SectionHeader } from "../components/UiPrimitives";
 import { DESIGN_TOKENS } from "../lib/designTokens";
@@ -293,6 +293,14 @@ export function ExecutiveOverviewView({
             </button>
             <button
               type="button"
+              onClick={() => onNavigate("macro_early_warning")}
+              className="btn-binance-secondary text-xs"
+            >
+              <ShieldAlert className="h-3.5 w-3.5 text-[#F0B90B]" aria-hidden="true" />
+              <span>{isEn ? "Module 02: Macro & EWS" : "Modul 02: Makro & EWS"}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate("scenario_impact_hub")}
               className="btn-binance-secondary text-xs"
             >
@@ -484,6 +492,15 @@ export function ExecutiveOverviewView({
               <span className="text-[11px] font-medium text-[#848E9C]">
                 {isEn ? "Recommended workflow:" : "Lanjutkan alur analisis:"}
               </span>
+              <button
+                type="button"
+                onClick={() => onNavigate("global_geoeconomic")}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#FCD535]/50 bg-[#0B0E11] px-3 py-1.5 text-xs font-semibold text-[#FCD535] hover:border-[#FCD535] hover:bg-[#1E2329]"
+              >
+                <Globe className="h-3.5 w-3.5 text-[#FCD535]" aria-hidden="true" />
+                <span>{isEn ? "Module 01: Geoeconomic Risk" : "Modul 01: Geoekonomi Global"}</span>
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 onClick={() => onNavigate("forecasting_hub")}

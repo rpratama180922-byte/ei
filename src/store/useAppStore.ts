@@ -13,6 +13,8 @@ export type NavSectionId =
   | "ai_research_hub"
   | "governance_hub"
   | "data_center"
+  | "global_geoeconomic"
+  | "macro_early_warning"
   | "inflation"
   | "interest_rates"
   | "fx_intelligence"

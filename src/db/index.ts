@@ -9,23 +9,69 @@ import * as schema from "./schema.ts";
 
 declare global {
   var _postgresPool: Pool | undefined;
+  var _postgresVerified: Promise<void> | undefined;
   var _pgliteClient: PGlite | undefined;
   var _embeddedSchemaReady: Promise<void> | undefined;
 }
 
+const PLACEHOLDER_PATTERN =
+  /^(my_|your_|replace_|example|placeholder|changeme|dummy|todo|<.*>|\$\{.*\}|undefined|null)$/i;
+
+function isPlaceholderOrEmpty(value: string | undefined): boolean {
+  if (!value) return true;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (trimmed.toLowerCase() === "base") return true;
+  return PLACEHOLDER_PATTERN.test(trimmed);
+}
+
+export function getValidConnectionString(): string | null {
+  const candidates = [process.env.DATABASE_URL, process.env.POSTGRES_URL];
+  for (const raw of candidates) {
+    if (isPlaceholderOrEmpty(raw)) continue;
+    const trimmed = raw!.trim();
+    if (!/^postgres(?:ql)?:\/\//i.test(trimmed)) continue;
+    try {
+      const parsed = new URL(trimmed);
+      const hostname = parsed.hostname.trim();
+      if (!hostname || isPlaceholderOrEmpty(hostname)) continue;
+      return trimmed;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function getValidSqlHostConfig(): { host: string; database: string } | null {
+  const hostRaw = process.env.SQL_HOST;
+  const dbRaw = process.env.SQL_DB_NAME;
+  if (isPlaceholderOrEmpty(hostRaw) || isPlaceholderOrEmpty(dbRaw)) {
+    return null;
+  }
+  const host = hostRaw!.trim();
+  const database = dbRaw!.trim();
+  if (/\s/.test(host) || /\s/.test(database)) {
+    return null;
+  }
+  if (host.startsWith("/") && !fs.existsSync(host)) {
+    return null;
+  }
+  return { host, database };
+}
+
+function isServerlessRuntime(): boolean {
+  return Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+}
+
 export function isDatabaseConfigured(): boolean {
-  return Boolean(
-    process.env.DATABASE_URL ||
-      process.env.POSTGRES_URL ||
-      (process.env.SQL_HOST && process.env.SQL_DB_NAME)
-  );
+  return Boolean(getValidConnectionString() || getValidSqlHostConfig());
 }
 
 export function isEmbeddedDatabaseMode(): boolean {
   if (process.env.USE_EMBEDDED_DB === "true") return true;
   if (isDatabaseConfigured()) return false;
-  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-  return !isServerless;
+  return !isServerlessRuntime();
 }
 
 export function getEmbeddedDatabaseDir(): string | undefined {
@@ -38,19 +84,9 @@ export function getEmbeddedDatabaseDir(): string | undefined {
   return path.resolve(process.cwd(), ".local-data", "pgdata");
 }
 
-export function getDatabaseMode(): { mode: "postgres" | "embedded-pglite"; dataDir?: string } {
-  if (isEmbeddedDatabaseMode()) {
-    return {
-      mode: "embedded-pglite",
-      dataDir: getEmbeddedDatabaseDir() ?? "memory://",
-    };
-  }
-  return { mode: "postgres" };
-}
-
 function buildPoolConfig(): PoolConfig {
-  const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const connectionString = getValidConnectionString();
+  const isServerless = isServerlessRuntime();
 
   if (connectionString) {
     const isLocal =
@@ -67,13 +103,14 @@ function buildPoolConfig(): PoolConfig {
     };
   }
 
+  const sqlHostConfig = getValidSqlHostConfig();
   const useSsl = process.env.SQL_SSL === "true";
   return {
-    host: process.env.SQL_HOST,
+    host: sqlHostConfig?.host,
     port: process.env.SQL_PORT ? Number(process.env.SQL_PORT) : 5432,
     user: process.env.SQL_USER,
     password: process.env.SQL_PASSWORD,
-    database: process.env.SQL_DB_NAME,
+    database: sqlHostConfig?.database,
     ssl: useSsl ? { rejectUnauthorized: false } : undefined,
     max: isServerless ? 5 : 10,
     idleTimeoutMillis: isServerless ? 10000 : 30000,
@@ -105,26 +142,66 @@ function getOrCreatePglite(): PGlite {
   return global._pgliteClient;
 }
 
-const useEmbedded = isEmbeddedDatabaseMode();
-const pool = useEmbedded ? null : createPool();
-const pgliteClient = useEmbedded ? getOrCreatePglite() : null;
+let activeMode: "postgres" | "embedded-pglite" = isEmbeddedDatabaseMode()
+  ? "embedded-pglite"
+  : "postgres";
+let activePool: Pool | null = activeMode === "postgres" ? createPool() : null;
+let activePgliteClient: PGlite | null =
+  activeMode === "embedded-pglite" ? getOrCreatePglite() : null;
 
-export const db: NodePgDatabase<typeof schema> = useEmbedded
-  ? (drizzlePglite(pgliteClient!, { schema }) as unknown as NodePgDatabase<typeof schema>)
-  : drizzleNodePg(pool!, { schema });
+let activeDb: NodePgDatabase<typeof schema> =
+  activeMode === "embedded-pglite"
+    ? (drizzlePglite(activePgliteClient!, { schema }) as unknown as NodePgDatabase<typeof schema>)
+    : drizzleNodePg(activePool!, { schema });
 
-export async function ensureDatabaseReady(): Promise<void> {
-  if (!useEmbedded || !pgliteClient) return;
+export const db: NodePgDatabase<typeof schema> = new Proxy(
+  {} as NodePgDatabase<typeof schema>,
+  {
+    get(_target, prop) {
+      const target = activeDb as unknown as Record<PropertyKey, unknown>;
+      const value = target[prop];
+      return typeof value === "function" ? value.bind(activeDb) : value;
+    },
+  }
+);
+
+export function getDatabaseMode(): { mode: "postgres" | "embedded-pglite"; dataDir?: string } {
+  if (activeMode === "embedded-pglite") {
+    return {
+      mode: "embedded-pglite",
+      dataDir: getEmbeddedDatabaseDir() ?? "memory://",
+    };
+  }
+  return { mode: "postgres" };
+}
+
+function activateEmbeddedDatabase(): PGlite {
+  activeMode = "embedded-pglite";
+  const client = getOrCreatePglite();
+  activePgliteClient = client;
+  activeDb = drizzlePglite(client, { schema }) as unknown as NodePgDatabase<typeof schema>;
+  if (activePool) {
+    const poolToClose = activePool;
+    activePool = null;
+    global._postgresPool = undefined;
+    poolToClose.end().catch(() => {
+      // ignore cleanup error on unreachable pool
+    });
+  }
+  return client;
+}
+
+async function ensureEmbeddedSchemaReady(client: PGlite): Promise<void> {
   if (!global._embeddedSchemaReady) {
     global._embeddedSchemaReady = (async () => {
-      await pgliteClient.waitReady;
-      const countRes = await pgliteClient.query<{ cnt: string }>(
+      await client.waitReady;
+      const countRes = await client.query<{ cnt: string }>(
         "SELECT count(*)::text AS cnt FROM information_schema.tables WHERE table_schema = 'public'"
       );
       const existingTables = Number(countRes.rows[0]?.cnt ?? 0);
       if (existingTables < 79) {
         for (const stmt of EMBEDDED_SCHEMA_STATEMENTS) {
-          await pgliteClient.exec(stmt);
+          await client.exec(stmt);
         }
       }
     })().catch((err) => {
@@ -135,16 +212,60 @@ export async function ensureDatabaseReady(): Promise<void> {
   return global._embeddedSchemaReady;
 }
 
+export async function ensureDatabaseReady(): Promise<void> {
+  if (activeMode === "postgres" && activePool) {
+    if (!global._postgresVerified) {
+      global._postgresVerified = (async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            activePool!.query("SELECT 1"),
+            new Promise((_, reject) => {
+              timer = setTimeout(
+                () => reject(new Error("External PostgreSQL connection timed out")),
+                4000
+              );
+            }),
+          ]);
+        } catch (err) {
+          const canFallback =
+            !isServerlessRuntime() && process.env.FORCE_EXTERNAL_DB !== "true";
+          if (!canFallback) {
+            global._postgresVerified = undefined;
+            throw err;
+          }
+          const reason = err instanceof Error ? err.message : String(err);
+          console.warn(
+            `External PostgreSQL unavailable (${reason}); falling back to embedded PGlite database.`
+          );
+          const embeddedClient = activateEmbeddedDatabase();
+          await ensureEmbeddedSchemaReady(embeddedClient);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      })();
+    }
+    await global._postgresVerified;
+    if (activeMode === "postgres") return;
+  }
+
+  const client = activePgliteClient ?? activateEmbeddedDatabase();
+  await ensureEmbeddedSchemaReady(client);
+}
+
 export async function closeDatabase(): Promise<void> {
   if (global._pgliteClient) {
     const client = global._pgliteClient;
     global._pgliteClient = undefined;
+    activePgliteClient = null;
     global._embeddedSchemaReady = undefined;
     await client.close();
   }
   if (global._postgresPool) {
     const p = global._postgresPool;
     global._postgresPool = undefined;
+    activePool = null;
+    global._postgresVerified = undefined;
     await p.end();
   }
 }
@@ -157,11 +278,19 @@ export async function checkDatabaseHealth(timeoutMs = 3000): Promise<{
   dataDir?: string;
   error?: string;
 }> {
-  if (useEmbedded && pgliteClient) {
+  if (activeMode === "postgres" && activePool) {
+    try {
+      await ensureDatabaseReady();
+    } catch {
+      // Fall through to report health status below
+    }
+  }
+
+  if (activeMode === "embedded-pglite") {
     const start = Date.now();
     try {
       await ensureDatabaseReady();
-      await pgliteClient.query("SELECT 1");
+      await activePgliteClient!.query("SELECT 1");
       return {
         configured: true,
         connected: true,
@@ -182,7 +311,7 @@ export async function checkDatabaseHealth(timeoutMs = 3000): Promise<{
   }
 
   const configured = isDatabaseConfigured();
-  if (!configured) {
+  if (!configured || !activePool) {
     return {
       configured: false,
       connected: false,
@@ -196,7 +325,7 @@ export async function checkDatabaseHealth(timeoutMs = 3000): Promise<{
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      pool!.query("SELECT 1"),
+      activePool.query("SELECT 1"),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error("Database health check timed out")), timeoutMs);
       }),
